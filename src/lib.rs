@@ -7,8 +7,8 @@ use std::{
     path::Path,
 };
 
-pub mod split;
 pub mod inference;
+pub mod split;
 
 const MAX_STRING: u64 = 16 * 1024 * 1024;
 const MAX_ITEMS: u64 = 1_000_000;
