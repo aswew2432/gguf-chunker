@@ -4,7 +4,8 @@ use crate::{
     ranking,
     split::Manifest,
 };
-use std::{fs, path::Path};
+use sha2::{Digest, Sha256};
+use std::{fs::{self, File}, io::Read, path::Path};
 
 fn unsupported(manifest: &Manifest) -> bool {
     manifest.chunks.iter().any(|chunk| {
@@ -58,6 +59,20 @@ pub fn run(dir: &Path, model: &Path, prompts: &Path, max_tokens: u32) -> Result<
     }
     if !model.is_file() {
         return Err("model file does not exist".into());
+    }
+    let mut file = File::open(model).map_err(|e| e.to_string())?;
+    if file.metadata().map_err(|e| e.to_string())?.len() != manifest.original_size {
+        return Err("model does not match the split manifest size".into());
+    }
+    let mut hash = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let count = file.read(&mut buffer).map_err(|e| e.to_string())?;
+        if count == 0 { break; }
+        hash.update(&buffer[..count]);
+    }
+    if format!("{:x}", hash.finalize()) != manifest.original_sha256 {
+        return Err("model does not match the split manifest SHA-256".into());
     }
     for prompt in prompts {
         let mut tokens = 0u64;
