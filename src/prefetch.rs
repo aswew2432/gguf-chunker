@@ -14,12 +14,14 @@ enum Command {
     Barrier(Sender<()>),
     Shutdown,
 }
+type Attempts = Arc<Mutex<Vec<(usize, Result<(), String>)>>>;
+
 /// Worker owns only an Arc to the cache; dropping the queue joins the worker.
 pub struct Prefetcher {
     cache: Arc<ChunkCache>,
     sender: Sender<Command>,
     worker: Option<JoinHandle<()>>,
-    attempts: Arc<Mutex<Vec<(usize, Result<(), String>)>>>,
+    attempts: Attempts,
 }
 impl Prefetcher {
     pub fn new(cache: Arc<ChunkCache>) -> io::Result<Self> {
