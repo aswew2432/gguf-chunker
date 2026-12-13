@@ -28,6 +28,7 @@ try:
     name = data["data"][0]["id"]
     assert name == "test-model.gguf", data
     request = {"model": name, "messages": [{"role": "user", "content": "Once upon a time"}], "max_tokens": 3, "seed": 42}
+    first_text = None
     for stream in (False, True):
         request["stream"] = stream
         payload = json.dumps(request).encode()
@@ -42,7 +43,32 @@ try:
         else:
             result = json.loads(body)
             assert result["choices"][0]["message"]["role"] == "assistant", result
-            assert result["choices"][0]["message"]["content"], result
+            first_text = result["choices"][0]["message"]["content"]
+            assert first_text, result
+    # A second generation reuses the loaded model, and produces identical seeded text.
+    request["stream"] = False
+    payload = json.dumps(request).encode()
+    with urllib.request.urlopen(urllib.request.Request(
+        base + "/v1/chat/completions", payload, {"Content-Type": "application/json"}), timeout=120) as response:
+        assert json.load(response)["choices"][0]["message"]["content"] == first_text
+    # Stopping at the first generated character must hide that character and everything after it.
+    request["stop"] = first_text[0]
+    payload = json.dumps(request).encode()
+    with urllib.request.urlopen(urllib.request.Request(
+        base + "/v1/chat/completions", payload, {"Content-Type": "application/json"}), timeout=120) as response:
+        assert json.load(response)["choices"][0]["message"]["content"] == ""
+    completion = {"model": name, "prompt": "Once upon a time", "max_tokens": 3,
+                  "seed": 42, "temperature": 0.8, "top_p": 0.9}
+    for stream in (False, True):
+        completion["stream"] = stream
+        with urllib.request.urlopen(urllib.request.Request(
+            base + "/v1/completions", json.dumps(completion).encode(),
+            {"Content-Type": "application/json"}), timeout=120) as response:
+            body = response.read().decode()
+        if stream:
+            assert "data: [DONE]" in body and "text_completion" in body, body
+        else:
+            assert "text" in json.loads(body)["choices"][0], body
 finally:
     process.terminate()
     try:

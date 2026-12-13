@@ -30,27 +30,59 @@ bool set_batch(llama_batch_ext * batch, const llama_token * tokens, int count, i
 }
 }
 using TokenCallback = int (*)(const char *, size_t, void *);
-extern "C" int gguf_generate_ex(const char * path, const char * prompt, uint32_t max_tokens,
-                                 uint32_t seed, uint32_t threads, uint32_t context_size, bool mlock,
-                                 TokenCallback callback, void * user,
-                                 char * output, size_t capacity,
-                                 char * error, size_t error_capacity) {
-    if (!path || !prompt || !output || capacity == 0 || max_tokens == 0) {
-        set_error(error, error_capacity, "invalid generation arguments");
-        return 1;
+struct NativeChatMessage { const char * role; const char * content; };
+extern "C" void * gguf_model_open(const char * path, bool mlock, char * error, size_t error_capacity) {
+    if (!path) { set_error(error, error_capacity, "missing model path"); return nullptr; }
+    try {
+        llama_backend_init();
+        auto params = llama_model_default_params();
+        params.n_gpu_layers = 0;
+        params.load_mode = mlock ? LLAMA_LOAD_MODE_MMAP_MLOCK : LLAMA_LOAD_MODE_MMAP;
+        auto * model = llama_model_load_from_file(path, params);
+        if (!model) { set_error(error, error_capacity, "could not load GGUF model"); return nullptr; }
+        if (llama_model_has_encoder(model)) {
+            llama_model_free(model);
+            set_error(error, error_capacity, "encoder-decoder models are not supported");
+            return nullptr;
+        }
+        return model;
+    } catch (const std::exception & e) {
+        set_error(error, error_capacity, e.what()); return nullptr;
+    } catch (...) {
+        set_error(error, error_capacity, "unknown native error"); return nullptr;
+    }
+}
+extern "C" void gguf_model_close(void * model) { if (model) llama_model_free(static_cast<llama_model *>(model)); }
+// Returns -1 if there is no template, -2 on an unsupported template or invalid input;
+// otherwise the required byte length (which can exceed capacity).
+extern "C" int gguf_model_chat_template(void * ptr, const NativeChatMessage * messages, size_t count,
+                                         char * output, size_t capacity) {
+    if (!ptr || !messages || !output || capacity == 0 || count > INT32_MAX) return -2;
+    try {
+    auto * model = static_cast<llama_model *>(ptr);
+    const int n = llama_model_meta_val_str(model, "tokenizer.chat_template", nullptr, 0);
+    if (n < 0) return -1;
+    std::vector<char> text(static_cast<size_t>(n) + 1);
+    if (llama_model_meta_val_str(model, "tokenizer.chat_template", text.data(), text.size()) < 0) return -2;
+    std::vector<llama_chat_message> chat;
+    chat.reserve(count);
+    for (size_t i = 0; i < count; ++i) chat.push_back({messages[i].role, messages[i].content});
+    return llama_chat_apply_template(text.data(), chat.data(), chat.size(), true,
+                                     output, static_cast<int32_t>(capacity));
+    } catch (...) { return -2; }
+}
+
+extern "C" int gguf_model_generate(void * ptr, const char * prompt, uint32_t max_tokens,
+                                    uint32_t seed, uint32_t threads, uint32_t context_size,
+                                    float temperature, float top_p, TokenCallback callback, void * user,
+                                    char * output, size_t capacity, char * error, size_t error_capacity) {
+    if (!ptr || !prompt || !output || capacity == 0 || max_tokens == 0) {
+        set_error(error, error_capacity, "invalid generation arguments"); return 1;
     }
     output[0] = '\0';
     try {
-        llama_backend_init();
-        auto model_params = llama_model_default_params();
-        model_params.n_gpu_layers = 0;
-        model_params.load_mode = mlock ? LLAMA_LOAD_MODE_MMAP_MLOCK : LLAMA_LOAD_MODE_MMAP;
-        Model model(llama_model_load_from_file(path, model_params), llama_model_free);
-        if (!model) { set_error(error, error_capacity, "could not load GGUF model"); return 2; }
-        if (llama_model_has_encoder(model.get())) {
-            set_error(error, error_capacity, "encoder-decoder models are not supported"); return 2;
-        }
-        const auto * vocab = llama_model_get_vocab(model.get());
+        auto * model = static_cast<llama_model *>(ptr);
+        const auto * vocab = llama_model_get_vocab(model);
         const size_t prompt_len = std::strlen(prompt);
         if (prompt_len > static_cast<size_t>(INT32_MAX)) {
             set_error(error, error_capacity, "prompt is too long"); return 1;
@@ -72,10 +104,14 @@ extern "C" int gguf_generate_ex(const char * path, const char * prompt, uint32_t
         ctx_params.n_ctx = context_size == 0 ? static_cast<uint32_t>(needed) : context_size;
         if (threads) ctx_params.n_threads = ctx_params.n_threads_batch = static_cast<int32_t>(threads);
         ctx_params.n_batch = static_cast<uint32_t>(tokens.size());
-        Context ctx(llama_init_from_model(model.get(), ctx_params), llama_free);
+        Context ctx(llama_init_from_model(model, ctx_params), llama_free);
         if (!ctx) { set_error(error, error_capacity, "could not create inference context"); return 2; }
         Batch batch(llama_batch_ext_init(ctx.get()), llama_batch_ext_free);
-        Sampler sampler(llama_sampler_init_dist(seed), llama_sampler_free);
+        Sampler sampler(llama_sampler_chain_init(llama_sampler_chain_default_params()), llama_sampler_free);
+        if (!sampler) { set_error(error, error_capacity, "could not create sampler"); return 3; }
+        llama_sampler_chain_add(sampler.get(), llama_sampler_init_top_p(top_p, 1));
+        llama_sampler_chain_add(sampler.get(), llama_sampler_init_temp(temperature));
+        llama_sampler_chain_add(sampler.get(), llama_sampler_init_dist(seed));
         if (!batch || !sampler || !set_batch(batch.get(), tokens.data(), static_cast<int>(tokens.size()), 0)) {
             set_error(error, error_capacity, "could not initialize inference batch"); return 3;
         }
@@ -117,6 +153,17 @@ extern "C" int gguf_generate_ex(const char * path, const char * prompt, uint32_t
     }
 }
 
+extern "C" int gguf_generate_ex(const char * path, const char * prompt, uint32_t max_tokens,
+                                 uint32_t seed, uint32_t threads, uint32_t context_size, bool mlock,
+                                 TokenCallback callback, void * user,
+                                 char * output, size_t capacity, char * error, size_t error_capacity) {
+    void * model = gguf_model_open(path, mlock, error, error_capacity);
+    if (!model) return 2;
+    const int result = gguf_model_generate(model, prompt, max_tokens, seed, threads, context_size,
+                                            1.0f, 1.0f, callback, user, output, capacity, error, error_capacity);
+    gguf_model_close(model);
+    return result;
+}
 extern "C" int gguf_generate(const char * path, const char * prompt, uint32_t max_tokens,
                               uint32_t seed, char * output, size_t capacity,
                               char * error, size_t error_capacity) {
