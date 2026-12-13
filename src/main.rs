@@ -140,15 +140,27 @@ fn rank(dir: &Path, args: &[String]) -> Result<(), String> {
 fn cache(dir: &Path, args: &[String]) -> Result<(), String> {
     let (budget, id) = match args {
         [flag, amount] if flag == "--ram-budget" => (size(amount)?, None),
-        [flag, amount, get, id] if flag == "--ram-budget" && get == "--get" =>
-            (size(amount)?, Some(id.parse::<usize>().map_err(|_| "invalid chunk id")?)),
+        [flag, amount, get, id] if flag == "--ram-budget" && get == "--get" => (
+            size(amount)?,
+            Some(id.parse::<usize>().map_err(|_| "invalid chunk id")?),
+        ),
         _ => return Err("usage: cache <chunks-dir> --ram-budget 8GB [--get ID]".into()),
     };
     let cache = loader::ChunkCache::open(dir, budget).map_err(|e| e.to_string())?;
-    if let Some(id) = id { let lease = cache.get(id).map_err(|e| e.to_string())?; println!("chunk {id}: {} bytes", lease.bytes().len()); }
+    if let Some(id) = id {
+        let lease = cache.get(id).map_err(|e| e.to_string())?;
+        println!("chunk {id}: {} bytes", lease.bytes().len());
+    }
     let stats = cache.stats();
-    println!("loaded={:?} mapped_bytes={} hits={} misses={} evictions={} load_times={:?}",
-        stats.loaded_chunks, stats.mapped_bytes, stats.hits, stats.misses, stats.evictions, stats.load_times);
+    println!(
+        "loaded={:?} mapped_bytes={} hits={} misses={} evictions={} load_times={:?}",
+        stats.loaded_chunks,
+        stats.mapped_bytes,
+        stats.hits,
+        stats.misses,
+        stats.evictions,
+        stats.load_times
+    );
     Ok(())
 }
 
