@@ -1,7 +1,7 @@
 name: CI
 on: [push, pull_request]
 permissions:
-  contents: write
+  contents: read
 jobs:
   rust:
     strategy:
@@ -16,31 +16,6 @@ jobs:
           toolchain: stable
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@401aff9a7a08acb9d27b64936a90db81024cff97 # v2.8.2
-      - run: cargo fmt
-      - name: Commit formatted sources on the working branch
-        if: github.ref == 'refs/heads/arena/7f487b17-gguf-chunker' && matrix.os == 'ubuntu-22.04'
-        shell: bash
-        run: |
-          if ! git diff --quiet; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add src tests
-            git commit -m "Format Rust sources"
-            git push origin HEAD:arena/7f487b17-gguf-chunker
-          fi
       - run: cargo fmt --check
-      - name: Clippy (record errors for offline debugging)
-        shell: bash
-        run: |
-          if ! cargo clippy -- -D warnings > clippy-${{ runner.os }}.txt 2>&1; then
-            cat clippy-${{ runner.os }}.txt
-            if [[ "${{ runner.os }}" == "Linux" && "${{ github.ref }}" == "refs/heads/arena/7f487b17-gguf-chunker" ]]; then
-              git config user.name "github-actions[bot]"
-              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-              git add clippy-Linux.txt
-              git commit -m "Record CI diagnostics [skip ci]"
-              git push origin HEAD:arena/7f487b17-gguf-chunker
-            fi
-            exit 1
-          fi
+      - run: cargo clippy -- -D warnings
       - run: cargo test
