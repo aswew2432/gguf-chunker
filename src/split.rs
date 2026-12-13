@@ -21,6 +21,9 @@ pub struct Chunk {
     pub priority_score: i64,
     #[serde(default)]
     pub pinned: bool,
+    /// Dense generated-token layer passes from profile; not measured expert routing.
+    #[serde(default)]
+    pub profile_hits: u64,
     /// Absolute original-file byte offset.
     pub original_offset: u64,
 }
@@ -134,6 +137,7 @@ fn emit(
         sha256: format!("{:x}", hash.finalize()),
         priority_score: *priority,
         pinned: false,
+        profile_hits: 0,
         original_offset: start,
     });
     Ok(())

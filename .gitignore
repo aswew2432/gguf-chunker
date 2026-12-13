@@ -6,3 +6,5 @@
 /ci-tests-*.txt
 /ci-diagnostics-*.txt
 __pycache__/
+/prompts.txt
+/test-model.chunks/

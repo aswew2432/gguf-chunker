@@ -271,6 +271,7 @@ mod tests {
                     priority_score: 3 - id as i64,
                     original_offset: (id * 4) as u64,
                     pinned: pin == Some(id),
+                    profile_hits: 0,
                 }
             })
             .collect();

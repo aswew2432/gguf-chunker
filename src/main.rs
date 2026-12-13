@@ -1,4 +1,4 @@
-use gguf_chunker::{inference, loader, ranking, server, split, Gguf};
+use gguf_chunker::{inference, loader, profile, ranking, server, split, Gguf};
 use std::{
     env,
     io::{self, Write},
@@ -164,8 +164,25 @@ fn cache(dir: &Path, args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn profile(dir: &Path, args: &[String]) -> Result<(), String> {
+    let (model, prompts, max_tokens) = match args {
+        [model_flag, model, prompts_flag, prompts] if model_flag == "--model" && prompts_flag == "--prompts" =>
+            (model, prompts, 32),
+        [model_flag, model, prompts_flag, prompts, max_flag, max] if model_flag == "--model" && prompts_flag == "--prompts" && max_flag == "--max-tokens" =>
+            (model, prompts, max.parse().map_err(|_| "invalid max-tokens")?),
+        _ => return Err("usage: profile <chunks-dir> --model <model.gguf> --prompts <prompts.txt> [--max-tokens N]".into()),
+    };
+    let manifest = profile::run(dir, Path::new(model), Path::new(prompts), max_tokens)?;
+    for chunk in ranking::ordered(&manifest) {
+        println!("{} role={} layer={:?} generated_passes={} priority={}",
+            chunk.id, chunk.role, chunk.layer_index, chunk.profile_hits, chunk.priority_score);
+    }
+    Ok(())
+}
+
 fn run(args: &[String]) -> Result<(), String> {
     match args {
+        [_, command, dir, rest @ ..] if command == "profile" => profile(Path::new(dir), rest),
         [_, command, dir, rest @ ..] if command == "cache" => cache(Path::new(dir), rest),
         [_, command, dir, rest @ ..] if command == "rank" => rank(Path::new(dir), rest),
         [_, command, model, rest @ ..] if command == "chat" => chat(Path::new(model), rest),
@@ -196,7 +213,7 @@ fn run(args: &[String]) -> Result<(), String> {
         [_, command, dir, flag, output] if command == "merge" && flag == "--out" => {
             split::merge(Path::new(dir), Path::new(output)).map_err(|e| e.to_string())
         }
-        _ => Err("usage: gguf-chunker cache <chunks-dir> --ram-budget 8GB [--get ID] | rank <chunks-dir> [--pin ID | --unpin ID | --move ID --before ID] | serve <model.gguf> [--port 8080] | chat <model.gguf> --prompt <text> [--max-tokens N] [--seed N] [--threads N] [--context-size N] [--mlock] [--stop TEXT] | inspect <model.gguf> | split <model.gguf> --out <dir> [--max-chunk 512MB] | merge <dir> --out <rebuilt.gguf>".to_owned()),
+        _ => Err("usage: gguf-chunker profile <chunks-dir> --model <model.gguf> --prompts <prompts.txt> [--max-tokens N] | cache <chunks-dir> --ram-budget 8GB [--get ID] | rank <chunks-dir> [--pin ID | --unpin ID | --move ID --before ID] | serve <model.gguf> [--port 8080] | chat <model.gguf> --prompt <text> [--max-tokens N] [--seed N] [--threads N] [--context-size N] [--mlock] [--stop TEXT] | inspect <model.gguf> | split <model.gguf> --out <dir> [--max-chunk 512MB] | merge <dir> --out <rebuilt.gguf>".to_owned()),
     }
 }
 fn main() {
