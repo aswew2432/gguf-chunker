@@ -1,6 +1,10 @@
 //! Persistent user-controlled chunk priority; ranking is metadata, not inference scheduling.
 use crate::split::{Chunk, Manifest};
-use std::{fs::{self, File}, io::{self, Write}, path::Path};
+use std::{
+    fs::{self, File},
+    io::{self, Write},
+    path::Path,
+};
 
 fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.into())
@@ -9,13 +13,19 @@ fn invalid(message: impl Into<String>) -> io::Error {
 /// Descending priority; the stable ID breaks ties and makes ranking reproducible.
 pub fn ordered(manifest: &Manifest) -> Vec<&Chunk> {
     let mut chunks: Vec<_> = manifest.chunks.iter().collect();
-    chunks.sort_by(|a, b| b.priority_score.cmp(&a.priority_score).then(a.id.cmp(&b.id)));
+    chunks.sort_by(|a, b| {
+        b.priority_score
+            .cmp(&a.priority_score)
+            .then(a.id.cmp(&b.id))
+    });
     chunks
 }
 
 pub fn load(dir: &Path) -> io::Result<Manifest> {
-    let manifest: Manifest = serde_json::from_reader(File::open(dir.join("manifest.json"))?).map_err(|e| invalid(e.to_string()))?;
-    if manifest.format_version != 1 || manifest.chunks.iter().enumerate().any(|(id, c)| c.id != id) {
+    let manifest: Manifest = serde_json::from_reader(File::open(dir.join("manifest.json"))?)
+        .map_err(|e| invalid(e.to_string()))?;
+    if manifest.format_version != 1 || manifest.chunks.iter().enumerate().any(|(id, c)| c.id != id)
+    {
         return Err(invalid("unsupported or corrupt chunk manifest"));
     }
     Ok(manifest)
@@ -28,7 +38,10 @@ pub fn move_before(manifest: &mut Manifest, id: usize, before: usize) -> io::Res
     }
     let mut ids: Vec<usize> = ordered(manifest).iter().map(|c| c.id).collect();
     ids.retain(|&item| item != id);
-    let position = ids.iter().position(|&item| item == before).ok_or_else(|| invalid("missing target"))?;
+    let position = ids
+        .iter()
+        .position(|&item| item == before)
+        .ok_or_else(|| invalid("missing target"))?;
     ids.insert(position, id);
     let count = i64::try_from(ids.len()).map_err(|_| invalid("too many chunks"))?;
     for (index, chunk_id) in ids.into_iter().enumerate() {
@@ -38,7 +51,10 @@ pub fn move_before(manifest: &mut Manifest, id: usize, before: usize) -> io::Res
 }
 
 pub fn pin(manifest: &mut Manifest, id: usize, pinned: bool) -> io::Result<()> {
-    let chunk = manifest.chunks.get_mut(id).ok_or_else(|| invalid("unknown chunk id"))?;
+    let chunk = manifest
+        .chunks
+        .get_mut(id)
+        .ok_or_else(|| invalid("unknown chunk id"))?;
     chunk.pinned = pinned;
     Ok(())
 }
@@ -48,7 +64,10 @@ pub fn pin(manifest: &mut Manifest, id: usize, pinned: bool) -> io::Result<()> {
 pub fn save(dir: &Path, manifest: &Manifest) -> io::Result<()> {
     let temporary = dir.join("manifest.json.new");
     let path = dir.join("manifest.json");
-    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&temporary)?;
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)?;
     let result = (|| {
         serde_json::to_writer_pretty(&mut file, manifest).map_err(|e| invalid(e.to_string()))?;
         file.write_all(b"\n")?;
@@ -69,22 +88,44 @@ mod tests {
     use super::*;
     fn example() -> Manifest {
         let chunk = |id, role: &str, layer, priority| Chunk {
-            id, file_name: format!("chunk-{id:06}.bin"), byte_size: 1, tensor_names: vec![],
-            layer_index: layer, role: role.into(), sha256: String::new(),
-            priority_score: priority, original_offset: id as u64, pinned: false,
+            id,
+            file_name: format!("chunk-{id:06}.bin"),
+            byte_size: 1,
+            tensor_names: vec![],
+            layer_index: layer,
+            role: role.into(),
+            sha256: String::new(),
+            priority_score: priority,
+            original_offset: id as u64,
+            pinned: false,
         };
-        Manifest { format_version: 1, original_size: 4, original_sha256: String::new(),
-            metadata: vec![], tensors: vec![], chunks: vec![chunk(0,"core",None,900),
-                chunk(1,"layer",Some(0),800), chunk(2,"layer",Some(1),799),
-                chunk(3,"expert",Some(1),799)] }
+        Manifest {
+            format_version: 1,
+            original_size: 4,
+            original_sha256: String::new(),
+            metadata: vec![],
+            tensors: vec![],
+            chunks: vec![
+                chunk(0, "core", None, 900),
+                chunk(1, "layer", Some(0), 800),
+                chunk(2, "layer", Some(1), 799),
+                chunk(3, "expert", Some(1), 799),
+            ],
+        }
     }
     #[test]
     fn static_order_pin_and_manual_move() {
         let mut manifest = example();
-        assert_eq!(ordered(&manifest).iter().map(|c| c.id).collect::<Vec<_>>(), [0,1,2,3]);
+        assert_eq!(
+            ordered(&manifest).iter().map(|c| c.id).collect::<Vec<_>>(),
+            [0, 1, 2, 3]
+        );
         pin(&mut manifest, 3, true).unwrap();
         move_before(&mut manifest, 3, 1).unwrap();
-        assert_eq!(ordered(&manifest).iter().map(|c| c.id).collect::<Vec<_>>(), [0,3,1,2]);
+        assert_eq!(
+            ordered(&manifest).iter().map(|c| c.id).collect::<Vec<_>>(),
+            [0, 3, 1, 2]
+        );
         assert!(manifest.chunks[3].pinned);
         assert!(move_before(&mut manifest, 7, 0).is_err());
     }

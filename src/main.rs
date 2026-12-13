@@ -105,7 +105,7 @@ fn chat(model: &Path, args: &[String]) -> Result<(), String> {
 fn rank(dir: &Path, args: &[String]) -> Result<(), String> {
     let mut manifest = ranking::load(dir).map_err(|e| e.to_string())?;
     match args {
-        [] => {},
+        [] => {}
         [flag, id] if flag == "--pin" || flag == "--unpin" => {
             let id: usize = id.parse().map_err(|_| "invalid chunk id")?;
             ranking::pin(&mut manifest, id, flag == "--pin").map_err(|e| e.to_string())?;
@@ -117,11 +117,22 @@ fn rank(dir: &Path, args: &[String]) -> Result<(), String> {
             ranking::move_before(&mut manifest, id, before).map_err(|e| e.to_string())?;
             ranking::save(dir, &manifest).map_err(|e| e.to_string())?;
         }
-        _ => return Err("usage: rank <chunks-dir> [--pin ID | --unpin ID | --move ID --before ID]".into()),
+        _ => {
+            return Err(
+                "usage: rank <chunks-dir> [--pin ID | --unpin ID | --move ID --before ID]".into(),
+            )
+        }
     }
     for chunk in ranking::ordered(&manifest) {
-        println!("{} priority={} role={} layer={:?} pinned={} size={}", chunk.id,
-            chunk.priority_score, chunk.role, chunk.layer_index, chunk.pinned, chunk.byte_size);
+        println!(
+            "{} priority={} role={} layer={:?} pinned={} size={}",
+            chunk.id,
+            chunk.priority_score,
+            chunk.role,
+            chunk.layer_index,
+            chunk.pinned,
+            chunk.byte_size
+        );
     }
     Ok(())
 }
