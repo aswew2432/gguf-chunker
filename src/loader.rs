@@ -30,6 +30,8 @@ impl ChunkLease {
 pub struct Stats {
     pub hits: u64,
     pub misses: u64,
+    /// Chunk IDs requested synchronously when absent, in request order.
+    pub demand_miss_log: Vec<usize>,
     pub evictions: u64,
     /// Sum of mapped file sizes, not physical RSS or guaranteed resident memory.
     pub mapped_bytes: u64,
@@ -108,6 +110,7 @@ impl ChunkCache {
             .map_err(|_| invalid("cache lock poisoned"))?;
         inner.stats.hits = 0;
         inner.stats.misses = 0;
+        inner.stats.demand_miss_log.clear();
         drop(inner);
         Ok(cache)
     }
@@ -124,7 +127,16 @@ impl ChunkCache {
         stats.loaded_chunks.sort_unstable();
         stats
     }
+    /// Block until this chunk is mapped; record demand misses even if loading fails.
     pub fn get(&self, id: usize) -> io::Result<ChunkLease> {
+        self.acquire(id, true)
+    }
+    /// Background loading does not count as a demand miss.
+    pub fn prefetch(&self, id: usize) -> io::Result<()> {
+        drop(self.acquire(id, false)?);
+        Ok(())
+    }
+    fn acquire(&self, id: usize, demand: bool) -> io::Result<ChunkLease> {
         let chunk = self
             .manifest
             .chunks
@@ -146,6 +158,7 @@ impl ChunkCache {
             return Ok(lease);
         }
         inner.stats.misses += 1;
+        if demand { inner.stats.demand_miss_log.push(id); }
         // Do not evict anything if the file is missing or corrupt.
         let start = Instant::now();
         let file = File::open(self.dir.join(&chunk.file_name))?;
@@ -282,6 +295,7 @@ mod tests {
         assert_eq!(cache.stats().loaded_chunks, [0, 2]);
         assert_eq!(cache.stats().hits, 1);
         assert_eq!(cache.stats().misses, 1);
+        assert_eq!(cache.stats().demand_miss_log, [2]);
         assert_eq!(cache.stats().evictions, 1);
         drop(lease);
         drop(cache);
@@ -297,6 +311,25 @@ mod tests {
         drop(in_use);
         cache.get(2).unwrap();
         assert_eq!(cache.stats().loaded_chunks, [0, 2]);
+        drop(cache);
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn prefetch_order_and_demand_miss_path() {
+        use crate::prefetch::Prefetcher;
+        let (dir, _) = fixture(None);
+        let cache = Arc::new(ChunkCache::open(&dir, 8).unwrap());
+        let current = cache.get(0).unwrap();
+        let prefetch = Prefetcher::new(Arc::clone(&cache)).unwrap();
+        prefetch.after_layer(0).unwrap();
+        prefetch.flush().unwrap();
+        assert_eq!(prefetch.attempts().iter().map(|(id, _)| *id).collect::<Vec<_>>(), [1, 2]);
+        assert!(prefetch.attempts().iter().all(|(_, result)| result.is_ok()));
+        assert_eq!(cache.stats().loaded_chunks, [0, 2]);
+        drop(current);
+        cache.get(1).unwrap(); // previously evicted: synchronous miss and reload
+        assert_eq!(cache.stats().demand_miss_log, [1]);
+        drop(prefetch);
         drop(cache);
         fs::remove_dir_all(dir).unwrap();
     }
