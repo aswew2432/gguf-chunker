@@ -5,6 +5,7 @@ permissions:
 jobs:
   rust:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-22.04, windows-latest]
     runs-on: ${{ matrix.os }}
@@ -28,5 +29,16 @@ jobs:
             git push origin HEAD:arena/7f487b17-gguf-chunker
           fi
       - run: cargo fmt --check
-      - run: cargo clippy -- -D warnings
+      - name: Clippy (record errors for offline debugging)
+        shell: bash
+        run: |
+          if ! cargo clippy -- -D warnings > clippy-${{ runner.os }}.txt 2>&1; then
+            cat clippy-${{ runner.os }}.txt
+            if [[ "${{ runner.os }}" == "Linux" && "${{ github.ref }}" == "refs/heads/arena/7f487b17-gguf-chunker" ]]; then
+              git add clippy-Linux.txt
+              git commit -m "Record CI diagnostics [skip ci]"
+              git push origin HEAD:arena/7f487b17-gguf-chunker
+            fi
+            exit 1
+          fi
       - run: cargo test
