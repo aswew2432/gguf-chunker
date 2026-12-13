@@ -398,9 +398,11 @@ pub async fn serve(path: PathBuf, port: u16) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     eprintln!("GGUF-Chunker API listening on http://127.0.0.1:{port}");
     axum::serve(listener, router)
+        .with_graceful_shutdown(shutdown_signal())
         .await
         .map_err(|e| e.to_string())
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -422,7 +424,10 @@ async fn shutdown_signal() {
     {
         use tokio::signal::unix::{signal, SignalKind};
         if let Ok(mut terminate) = signal(SignalKind::terminate()) {
-            tokio::select! { _ = tokio::signal::ctrl_c() => {}, _ = terminate.recv() => {} }
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {},
+                _ = terminate.recv() => {},
+            }
             return;
         }
     }
