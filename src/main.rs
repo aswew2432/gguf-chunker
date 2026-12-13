@@ -1,5 +1,5 @@
 use gguf_chunker::{inference, split, Gguf};
-use std::{env, path::Path, process};
+use std::{env, io::{self, Write}, path::Path, process, sync::{Arc, atomic::AtomicBool}};
 
 fn size(text: &str) -> Result<u64, String> {
     let upper = text.to_ascii_uppercase();
@@ -19,13 +19,62 @@ fn size(text: &str) -> Result<u64, String> {
         .filter(|n| *n > 0)
         .ok_or_else(|| "invalid chunk size".to_owned())
 }
+fn chat(model: &Path, args: &[String]) -> Result<(), String> {
+    let mut prompt = None;
+    let mut stop = None;
+    let mut options = inference::Options::default();
+    let mut i = 0;
+    while i < args.len() {
+        let key = args[i].as_str();
+        if key == "--mlock" { options.mlock = true; i += 1; continue; }
+        let value = args.get(i + 1).ok_or_else(|| format!("missing value for {key}"))?;
+        match key {
+            "--prompt" => prompt = Some(value.as_str()),
+            "--stop" => stop = Some(value.as_bytes()),
+            "--max-tokens" => options.max_tokens = value.parse().map_err(|_| "invalid max-tokens")?,
+            "--seed" => options.seed = value.parse().map_err(|_| "invalid seed")?,
+            "--threads" => options.threads = value.parse().map_err(|_| "invalid threads")?,
+            "--context-size" => options.context_size = value.parse().map_err(|_| "invalid context-size")?,
+            _ => return Err(format!("unknown chat option {key}")),
+        }
+        i += 2;
+    }
+    let prompt = prompt.ok_or("chat requires --prompt")?;
+    if stop.is_some_and(|bytes: &[u8]| bytes.is_empty()) { return Err("stop sequence must not be empty".into()); }
+    let cancel = Arc::new(AtomicBool::new(false));
+    let signal = Arc::clone(&cancel);
+    ctrlc::set_handler(move || signal.store(true, std::sync::atomic::Ordering::Relaxed))
+        .map_err(|e| format!("could not register Ctrl+C handler: {e}"))?;
+    let mut pending = Vec::new();
+    let mut output_error = None;
+    let _ = inference::generate_stream(model, prompt, options, &cancel, |piece| {
+        pending.extend_from_slice(piece);
+        let (write_len, found) = if let Some(needle) = stop {
+            if let Some(index) = pending.windows(needle.len()).position(|part| part == needle) {
+                (index, true)
+            } else {
+                (pending.len().saturating_sub(needle.len() - 1), false)
+            }
+        } else { (pending.len(), false) };
+        if let Err(error) = io::stdout().write_all(&pending[..write_len]).and_then(|_| io::stdout().flush()) {
+            output_error = Some(error.to_string());
+            return false;
+        }
+        pending.drain(..write_len);
+        !found
+    })?;
+    if let Some(error) = output_error { return Err(error); }
+    // A stop match remains buffered and must not be printed.
+    if !stop.is_some_and(|needle| pending.windows(needle.len()).any(|part| part == needle)) {
+        io::stdout().write_all(&pending).map_err(|e| e.to_string())?;
+    }
+    println!();
+    Ok(())
+}
+
 fn run(args: &[String]) -> Result<(), String> {
     match args {
-        [_, command, model, flag, prompt] if command == "chat" && flag == "--prompt" => {
-            let text = inference::generate(Path::new(model), prompt, 32, 42)?;
-            println!("{text}");
-            Ok(())
-        }
+        [_, command, model, rest @ ..] if command == "chat" => chat(Path::new(model), rest),
         [_, command, path] if command == "inspect" => {
             let model = Gguf::open(path).map_err(|e| e.to_string())?;
             println!("GGUF v{} | {} tensors | {} metadata entries | alignment {} | data at {} | file size {}", model.version, model.tensors.len(), model.metadata.len(), model.alignment, model.data_offset, model.file_size);
@@ -44,7 +93,7 @@ fn run(args: &[String]) -> Result<(), String> {
         [_, command, dir, flag, output] if command == "merge" && flag == "--out" => {
             split::merge(Path::new(dir), Path::new(output)).map_err(|e| e.to_string())
         }
-        _ => Err("usage: gguf-chunker chat <model.gguf> --prompt <text> | inspect <model.gguf> | split <model.gguf> --out <dir> [--max-chunk 512MB] | merge <dir> --out <rebuilt.gguf>".to_owned()),
+        _ => Err("usage: gguf-chunker chat <model.gguf> --prompt <text> [--max-tokens N] [--seed N] [--threads N] [--context-size N] [--mlock] [--stop TEXT] | inspect <model.gguf> | split <model.gguf> --out <dir> [--max-chunk 512MB] | merge <dir> --out <rebuilt.gguf>".to_owned()),
     }
 }
 fn main() {

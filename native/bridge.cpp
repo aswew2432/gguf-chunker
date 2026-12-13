@@ -29,9 +29,12 @@ bool set_batch(llama_batch_ext * batch, const llama_token * tokens, int count, i
     return count > 0 && llama_batch_ext_set_output_logits(batch, count - 1, true);
 }
 }
-extern "C" int gguf_generate(const char * path, const char * prompt, uint32_t max_tokens,
-                              uint32_t seed, char * output, size_t capacity,
-                              char * error, size_t error_capacity) {
+using TokenCallback = int (*)(const char *, size_t, void *);
+extern "C" int gguf_generate_ex(const char * path, const char * prompt, uint32_t max_tokens,
+                                 uint32_t seed, uint32_t threads, uint32_t context_size, bool mlock,
+                                 TokenCallback callback, void * user,
+                                 char * output, size_t capacity,
+                                 char * error, size_t error_capacity) {
     if (!path || !prompt || !output || capacity == 0 || max_tokens == 0) {
         set_error(error, error_capacity, "invalid generation arguments");
         return 1;
@@ -41,7 +44,7 @@ extern "C" int gguf_generate(const char * path, const char * prompt, uint32_t ma
         llama_backend_init();
         auto model_params = llama_model_default_params();
         model_params.n_gpu_layers = 0;
-        model_params.load_mode = LLAMA_LOAD_MODE_MMAP;
+        model_params.load_mode = mlock ? LLAMA_LOAD_MODE_MMAP_MLOCK : LLAMA_LOAD_MODE_MMAP;
         Model model(llama_model_load_from_file(path, model_params), llama_model_free);
         if (!model) { set_error(error, error_capacity, "could not load GGUF model"); return 2; }
         if (llama_model_has_encoder(model.get())) {
@@ -62,11 +65,12 @@ extern "C" int gguf_generate(const char * path, const char * prompt, uint32_t ma
             set_error(error, error_capacity, "tokenization failed"); return 3;
         }
         const uint64_t needed = static_cast<uint64_t>(tokens.size()) + max_tokens;
-        if (tokens.empty() || needed > 32768 || tokens.size() > 32768) {
+        if (tokens.empty() || needed > 32768 || (context_size != 0 && needed > context_size)) {
             set_error(error, error_capacity, "context limit exceeded (32768 tokens)"); return 1;
         }
         auto ctx_params = llama_context_default_params();
-        ctx_params.n_ctx = static_cast<uint32_t>(needed);
+        ctx_params.n_ctx = context_size == 0 ? static_cast<uint32_t>(needed) : context_size;
+        if (threads) ctx_params.n_threads = ctx_params.n_threads_batch = static_cast<int32_t>(threads);
         ctx_params.n_batch = static_cast<uint32_t>(tokens.size());
         Context ctx(llama_init_from_model(model.get(), ctx_params), llama_free);
         if (!ctx) { set_error(error, error_capacity, "could not create inference context"); return 2; }
@@ -79,6 +83,7 @@ extern "C" int gguf_generate(const char * path, const char * prompt, uint32_t ma
         int position = 0;
         int batch_size = static_cast<int>(tokens.size());
         for (uint32_t i = 0; i < max_tokens; ++i) {
+            if (callback && !callback(nullptr, 0, user)) break;
             if (llama_process(ctx.get(), LLAMA_PROCESS_TYPE_DECODE, batch.get()) != 0) {
                 set_error(error, error_capacity, "model evaluation failed"); return 3;
             }
@@ -98,6 +103,7 @@ extern "C" int gguf_generate(const char * path, const char * prompt, uint32_t ma
             std::memcpy(output + written, piece.data(), static_cast<size_t>(length));
             written += static_cast<size_t>(length);
             output[written] = '\0';
+            if (callback && !callback(piece.data(), static_cast<size_t>(length), user)) break;
             if (!set_batch(batch.get(), &token, 1, position)) {
                 set_error(error, error_capacity, "could not prepare next token"); return 3;
             }
@@ -109,4 +115,11 @@ extern "C" int gguf_generate(const char * path, const char * prompt, uint32_t ma
     } catch (...) {
         set_error(error, error_capacity, "unknown native error"); return 3;
     }
+}
+
+extern "C" int gguf_generate(const char * path, const char * prompt, uint32_t max_tokens,
+                              uint32_t seed, char * output, size_t capacity,
+                              char * error, size_t error_capacity) {
+    return gguf_generate_ex(path, prompt, max_tokens, seed, 0, 0, false, nullptr, nullptr,
+                            output, capacity, error, error_capacity);
 }
