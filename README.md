@@ -47,11 +47,13 @@ Streaming emits raw token bytes (a Unicode code point may span tokens). Cancella
 
 ## Local HTTP API (Step 3c)
 
-`gguf-chunker serve model.gguf --port 8080` binds only to `127.0.0.1` (no authentication; do not proxy it to a public interface). `GET /v1/models` lists the one model. `POST /v1/chat/completions` accepts `model` (the GGUF filename), `messages` with text `system`, `user`, or `assistant` roles, optional `max_tokens`, `seed`, and `stream`. For example:
+`gguf-chunker serve model.gguf --port 8080` binds only to `127.0.0.1` (no authentication; do not proxy it to a public interface). `GET /v1/models` lists the one model. `POST /v1/completions` accepts a plain `prompt`; `POST /v1/chat/completions` accepts `model` (the GGUF filename), `messages` with text `system`, `user`, or `assistant` roles, optional `max_tokens`, `temperature`, `top_p`, `seed`, `stop` (string or list), and `stream`. For example:
 
 ```sh
 curl http://127.0.0.1:8080/v1/chat/completions -H 'Content-Type: application/json' \
   -d '{"model":"model.gguf","messages":[{"role":"user","content":"Hello"}],"max_tokens":16}'
 ```
 
-With `"stream":true`, responses use SSE `chat.completion.chunk` events and `data: [DONE]`. The API intentionally rejects unsupported request fields rather than pretending to apply them. Messages are concatenated with plain role labels, **not** a model-specific chat template; output quality varies. Each request reloads the model and creates a context; simultaneous requests can increase RAM consumption. The API is only a subset of OpenAI's API (no `/v1/completions`, tool calls, multimodal input, logprobs, usage counts, or authentication). CI exercises both JSON and SSE with the tiny model. No telemetry.
+With `"stream":true`, responses use SSE `chat.completion.chunk` events and `data: [DONE]`. The API intentionally rejects unsupported request fields rather than pretending to apply them. Chat requests use `tokenizer.chat_template` from the GGUF through llama.cpp when its template is supported; only models without a template use plain role labels. Unsupported templates return an error rather than silently falling back. The server loads the model once at startup and shares it under a mutex; requests generate one at a time, each with a fresh context. Ctrl+C and SIGTERM (Unix) initiate graceful shutdown and free the model after in-flight requests complete. The API is only a subset of OpenAI's API (no tool calls, multimodal input, logprobs, usage counts, or authentication). CI exercises both JSON and SSE with the tiny model. No telemetry.
+
+Step 3d CI checks sequential requests on the same loaded model, stop filtering, and `/v1/completions` (JSON and SSE). llama.cpp at the pinned release supports only a predefined subset of chat templates, not arbitrary Jinja templates. The `stop` filter holds back potential match prefixes so sequences spanning token boundaries do not appear in responses.
