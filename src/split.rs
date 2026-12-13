@@ -88,17 +88,17 @@ fn group(name: &str) -> (String, Option<u32>, i64) {
         if role == "core" { 1_000_000 } else { 750_000 },
     )
 }
+type Span = (u64, u64, Vec<String>, String, Option<u32>, i64);
+
 fn emit(
     input: &mut File,
     out_dir: &Path,
     chunks: &mut Vec<Chunk>,
     start: u64,
     size: u64,
-    names: &[String],
-    role: &str,
-    layer: Option<u32>,
-    priority: i64,
+    span: &Span,
 ) -> io::Result<()> {
+    let (_, _, names, role, layer, priority) = span;
     let id = chunks.len();
     let file_name = format!("chunk-{id:06}.bin");
     let mut output = OpenOptions::new()
@@ -126,11 +126,11 @@ fn emit(
         id,
         file_name,
         byte_size: size,
-        tensor_names: names.to_vec(),
-        layer_index: layer,
+        tensor_names: names.clone(),
+        layer_index: *layer,
         role: role.split(':').next().unwrap_or(role).to_owned(),
         sha256: format!("{:x}", hash.finalize()),
-        priority_score: priority,
+        priority_score: *priority,
         original_offset: start,
     });
     Ok(())
@@ -191,9 +191,9 @@ pub fn split(input_path: &Path, out_dir: &Path, max_chunk: u64) -> io::Result<Ma
     }
     let mut chunks = Vec::new();
     // Merge adjacent equal-role spans only when their *combined* size fits.
-    let mut pending: Option<(u64, u64, Vec<String>, String, Option<u32>, i64)> = None;
+    let mut pending: Option<Span> = None;
     for (start, size, names, role, layer, priority) in spans {
-        if let Some((pstart, psize, pnames, prole, player, _)) = &mut pending {
+        if let Some((_, psize, pnames, prole, player, _)) = &mut pending {
             if *prole == role && *player == layer && *psize <= max_chunk.saturating_sub(size) {
                 *psize += size;
                 pnames.extend(names);
@@ -235,24 +235,14 @@ fn write_span(
     input: &mut File,
     dir: &Path,
     chunks: &mut Vec<Chunk>,
-    span: &(u64, u64, Vec<String>, String, Option<u32>, i64),
+    span: &Span,
     max: u64,
 ) -> io::Result<()> {
-    let (start, size, names, role, layer, priority) = span;
+    let (start, size, _, _, _, _) = span;
     let mut at = 0;
     while at < *size {
         let length = (*size - at).min(max);
-        emit(
-            input,
-            dir,
-            chunks,
-            start + at,
-            length,
-            names,
-            role,
-            *layer,
-            *priority,
-        )?;
+        emit(input, dir, chunks, start + at, length, span)?;
         at += length;
     }
     Ok(())
