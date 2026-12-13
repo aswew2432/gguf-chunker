@@ -8,6 +8,7 @@ use std::{
 };
 
 pub mod inference;
+pub mod server;
 pub mod split;
 
 const MAX_STRING: u64 = 16 * 1024 * 1024;

@@ -1,4 +1,4 @@
-use gguf_chunker::{inference, split, Gguf};
+use gguf_chunker::{inference, server, split, Gguf};
 use std::{
     env,
     io::{self, Write},
@@ -105,6 +105,15 @@ fn chat(model: &Path, args: &[String]) -> Result<(), String> {
 fn run(args: &[String]) -> Result<(), String> {
     match args {
         [_, command, model, rest @ ..] if command == "chat" => chat(Path::new(model), rest),
+        [_, command, model, flag, port] if command == "serve" && flag == "--port" => {
+            let port: u16 = port.parse().map_err(|_| "invalid port")?;
+            let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
+            runtime.block_on(server::serve(Path::new(model).to_path_buf(), port))
+        }
+        [_, command, model] if command == "serve" => {
+            let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
+            runtime.block_on(server::serve(Path::new(model).to_path_buf(), 8080))
+        }
         [_, command, path] if command == "inspect" => {
             let model = Gguf::open(path).map_err(|e| e.to_string())?;
             println!("GGUF v{} | {} tensors | {} metadata entries | alignment {} | data at {} | file size {}", model.version, model.tensors.len(), model.metadata.len(), model.alignment, model.data_offset, model.file_size);
@@ -123,7 +132,7 @@ fn run(args: &[String]) -> Result<(), String> {
         [_, command, dir, flag, output] if command == "merge" && flag == "--out" => {
             split::merge(Path::new(dir), Path::new(output)).map_err(|e| e.to_string())
         }
-        _ => Err("usage: gguf-chunker chat <model.gguf> --prompt <text> [--max-tokens N] [--seed N] [--threads N] [--context-size N] [--mlock] [--stop TEXT] | inspect <model.gguf> | split <model.gguf> --out <dir> [--max-chunk 512MB] | merge <dir> --out <rebuilt.gguf>".to_owned()),
+        _ => Err("usage: gguf-chunker serve <model.gguf> [--port 8080] | chat <model.gguf> --prompt <text> [--max-tokens N] [--seed N] [--threads N] [--context-size N] [--mlock] [--stop TEXT] | inspect <model.gguf> | split <model.gguf> --out <dir> [--max-chunk 512MB] | merge <dir> --out <rebuilt.gguf>".to_owned()),
     }
 }
 fn main() {
