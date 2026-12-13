@@ -1,7 +1,7 @@
 name: CI
 on: [push, pull_request]
 permissions:
-  contents: write
+  contents: read
 jobs:
   rust:
     strategy:
@@ -18,33 +18,8 @@ jobs:
           toolchain: stable
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@401aff9a7a08acb9d27b64936a90db81024cff97 # v2.8.2
-      - run: cargo fmt
-      - name: Commit formatted sources
-        if: github.ref == 'refs/heads/arena/7f487b17-gguf-chunker' && matrix.os == 'ubuntu-22.04'
-        shell: bash
-        run: |
-          if ! git diff --quiet; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add src tests build.rs
-            git commit -m "Format step 4a sources [skip ci]"
-            git push origin HEAD:arena/7f487b17-gguf-chunker
-          fi
       - run: cargo fmt --check
-      - name: Clippy (capture offline diagnostics)
-        shell: bash
-        run: |
-          if ! cargo clippy -- -D warnings > ci-diagnostics-${{ runner.os }}.txt 2>&1; then
-            cat ci-diagnostics-${{ runner.os }}.txt
-            if [[ "${{ github.ref }}" == "refs/heads/arena/7f487b17-gguf-chunker" ]]; then
-              git config user.name "github-actions[bot]"
-              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-              git add -f ci-diagnostics-${{ runner.os }}.txt
-              git commit -m "Record build diagnostics [skip ci]"
-              git push origin HEAD:arena/7f487b17-gguf-chunker
-            fi
-            exit 1
-          fi
+      - run: cargo clippy -- -D warnings
       - name: Download tiny CPU test model (15M parameters)
         shell: bash
         run: |

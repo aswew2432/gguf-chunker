@@ -15,6 +15,9 @@ cargo run -- serve /path/to/model.gguf --port 8080
 cargo run -- inspect /path/to/model.gguf
 cargo run -- split /path/to/model.gguf --out /path/to/model.chunks --max-chunk 512MB
 cargo run -- merge /path/to/model.chunks --out /path/to/rebuilt.gguf
+cargo run -- rank /path/to/model.chunks
+cargo run -- rank /path/to/model.chunks --move 5 --before 1
+cargo run -- rank /path/to/model.chunks --pin 5
 ```
 
 `--max-chunk` accepts integer bytes or KB, MB, GB (decimal). Output files must not already exist. The splitter writes `manifest.json` containing original metadata and tensor table, byte offsets, per-chunk SHA-256, original-file SHA-256, role, layer, and priority. It partitions the complete file, including header, inter-tensor padding, and trailing bytes. Tensor boundaries are determined from GGUF offsets; a tensor larger than the limit is split across several files. Chunk filenames are generated and constrained during merge. Merge checks all sizes and hashes before reporting success; on error, a partial output file may remain and must not be used.
@@ -57,3 +60,5 @@ curl http://127.0.0.1:8080/v1/chat/completions -H 'Content-Type: application/jso
 With `"stream":true`, responses use SSE `chat.completion.chunk` events and `data: [DONE]`. The API intentionally rejects unsupported request fields rather than pretending to apply them. Chat requests use `tokenizer.chat_template` from the GGUF through llama.cpp when its template is supported; only models without a template use plain role labels. Unsupported templates return an error rather than silently falling back. The server loads the model once at startup and shares it under a mutex; requests generate one at a time, each with a fresh context. Ctrl+C and SIGTERM (Unix) initiate graceful shutdown and free the model after in-flight requests complete. The API is only a subset of OpenAI's API (no tool calls, multimodal input, logprobs, usage counts, or authentication). CI exercises both JSON and SSE with the tiny model. No telemetry.
 
 Step 3d CI checks sequential requests on the same loaded model, stop filtering, and `/v1/completions` (JSON and SSE). llama.cpp at the pinned release supports only a predefined subset of chat templates, not arbitrary Jinja templates. The `stop` filter holds back potential match prefixes so sequences spanning token boundaries do not appear in responses.
+
+Stage 4a: the manifest stores static priority scores and a `pinned` flag (defaults to false when reading older manifests). `rank` displays the deterministic order, moves a chunk before another, or pins/unpins it. These flags are not yet consumed by inference or any loader; a pin does not currently reserve RAM.
