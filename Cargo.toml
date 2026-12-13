@@ -9,6 +9,10 @@ description = "Validated GGUF v3 metadata and tensor table reader"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+ctrlc = "3.4"
+axum = "0.8"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "signal"] }
+tokio-stream = "0.1"
 
 [lib]
 path = "src/lib.rs"

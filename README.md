@@ -1,6 +1,6 @@
 # GGUF-Chunker (early stage)
 
-**Written, not verified:** the repository contains a GGUF v3 parser and a byte-preserving split/merge implementation. It is **not** a working chat app or lazy inference backend. The CI workflow runs formatting, Clippy, and tests on Linux and Windows; check the Actions tab for its results. This environment has no Rust toolchain and its system package mirrors are inaccessible, so these checks could not be run here.
+The repository contains a GGUF v3 parser, a byte-preserving split/merge implementation, and a normal CPU llama.cpp inference CLI. It is **not** a working chat app or lazy inference backend. The CI workflow runs formatting, Clippy, and tests on Linux and Windows. These checks passed on the current branch in GitHub Actions; this environment still has no Rust toolchain for local verification.
 
 ## Build and use
 
@@ -10,6 +10,8 @@ Install stable Rust on Linux or Windows, then:
 cargo fmt --check
 cargo clippy -- -D warnings
 cargo test
+cargo run -- chat /path/to/model.gguf --prompt "Hello" --max-tokens 32
+cargo run -- serve /path/to/model.gguf --port 8080
 cargo run -- inspect /path/to/model.gguf
 cargo run -- split /path/to/model.gguf --out /path/to/model.chunks --max-chunk 512MB
 cargo run -- merge /path/to/model.chunks --out /path/to/rebuilt.gguf
@@ -24,16 +26,34 @@ Chunks are grouped by **adjacent** logical tensor roles; files can contain multi
 ```text
 GGUF -> bounded v3 parser -> ordered logical byte spans -> SHA-256 chunks + manifest
                                                         -> verified byte-exact merge
-          future: llama.cpp -> budgeted tensor provider -> Tauri chat UI
+          pinned llama.cpp (CPU mmap) -> normal chat CLI + loopback HTTP server
+          future: budgeted tensor provider -> Tauri chat UI
 ```
 
-A dense transformer needs **every layer for every token**: chunked inference would stream layers in order, prefetch and evict, potentially saving RAM at the cost of I/O. MoE can benefit from loading only router-selected experts where separately addressable. llama.cpp normal mmap already demand-pages data. **Neither inference mode exists here; there are no valid benchmark results.**
+A dense transformer needs **every layer for every token**: chunked inference would stream layers in order, prefetch and evict, potentially saving RAM at the cost of I/O. MoE can benefit from loading only router-selected experts where separately addressable. llama.cpp normal mmap already demand-pages data. Normal CPU mmap inference exists. Chunked inference does not; there are no benchmark results.
 
 ## Limitations
 
 - GGUF v3 little-endian only; big-endian files are explicitly rejected. Tensor starts are checked, but full tensor extents are not validated against GGML type sizes.
 - Split/merge preserves bytes but does **not** provide an inference tensor provider, active ranking, profile command, RAM budgeting or prefetching.
-- No normal or chunked chat, OpenAI API, GUI, SQLite, model download, AppImage, Windows installer, benchmark, or release build yet. Stages 3–9 have not been started.
-- Stage 2 cannot be considered passed until CI compiles it and its tests pass. Do not publish a release from this tree.
+- Step 3b supports normal CPU-only generation with streaming bytes, Ctrl+C cancellation, `--stop`, `--seed`, `--max-tokens`, `--threads`, `--context-size`, and `--mlock` (the defaults are seed 42 and 32 tokens). Prompts are plain text, not a chat template. No chunked chat, GUI, SQLite, model download, bundles, benchmarks, or releases yet.
+- Stage 1, Stage 2, and Steps 3a–3c passed CI on Linux and Windows; stages 4–9 remain unimplemented. Do not publish a desktop-app release from this tree.
 
 MIT licensed; see [LICENSE](LICENSE). Dependencies: serde, serde_json, sha2 (check their transitive licenses before packaging).
+
+Step 3a builds the MIT-licensed llama.cpp submodule at tag `b13171` (commit `88405c1afe4557e6e90e078650d94d61a3a568aa`) using CMake. Clone with `git submodule update --init --recursive` and install a C++17 compiler and CMake 3.20+. We use a small C++ `extern "C"` bridge rather than bindgen to avoid exposing llama.cpp’s changing C structs and generated-header dependencies to Rust; the bridge catches C++ exceptions and owns llama.cpp objects. CI downloads the upstream TinyStories 15M Q4 model (<100 MB) to test deterministic generation. The CLI does not download models and works offline after building.
+
+Streaming emits raw token bytes (a Unicode code point may span tokens). Cancellation is checked between decoding steps, not during a long model load or in-flight decode. `--stop` hides its matched bytes from CLI output. Context size must fit prompt plus max tokens. GPU loading and model-specific chat templating are still unsupported.
+
+## Local HTTP API (Step 3c)
+
+`gguf-chunker serve model.gguf --port 8080` binds only to `127.0.0.1` (no authentication; do not proxy it to a public interface). `GET /v1/models` lists the one model. `POST /v1/completions` accepts a plain `prompt`; `POST /v1/chat/completions` accepts `model` (the GGUF filename), `messages` with text `system`, `user`, or `assistant` roles, optional `max_tokens`, `temperature`, `top_p`, `seed`, `stop` (string or list), and `stream`. For example:
+
+```sh
+curl http://127.0.0.1:8080/v1/chat/completions -H 'Content-Type: application/json' \
+  -d '{"model":"model.gguf","messages":[{"role":"user","content":"Hello"}],"max_tokens":16}'
+```
+
+With `"stream":true`, responses use SSE `chat.completion.chunk` events and `data: [DONE]`. The API intentionally rejects unsupported request fields rather than pretending to apply them. Chat requests use `tokenizer.chat_template` from the GGUF through llama.cpp when its template is supported; only models without a template use plain role labels. Unsupported templates return an error rather than silently falling back. The server loads the model once at startup and shares it under a mutex; requests generate one at a time, each with a fresh context. Ctrl+C and SIGTERM (Unix) initiate graceful shutdown and free the model after in-flight requests complete. The API is only a subset of OpenAI's API (no tool calls, multimodal input, logprobs, usage counts, or authentication). CI exercises both JSON and SSE with the tiny model. No telemetry.
+
+Step 3d CI checks sequential requests on the same loaded model, stop filtering, and `/v1/completions` (JSON and SSE). llama.cpp at the pinned release supports only a predefined subset of chat templates, not arbitrary Jinja templates. The `stop` filter holds back potential match prefixes so sequences spanning token boundaries do not appear in responses.

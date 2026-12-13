@@ -5,11 +5,14 @@ permissions:
 jobs:
   rust:
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-latest]
+        os: [ubuntu-22.04, windows-2022]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          submodules: recursive
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
@@ -17,4 +20,30 @@ jobs:
       - uses: Swatinem/rust-cache@401aff9a7a08acb9d27b64936a90db81024cff97 # v2.8.2
       - run: cargo fmt --check
       - run: cargo clippy -- -D warnings
+      - name: Download tiny CPU test model (15M parameters)
+        shell: bash
+        run: |
+          python3 - <<'PYMODEL'
+          import urllib.request
+          url = "https://huggingface.co/ggml-org-dev/tiny-llamas/resolve/main/stories15M-q4_0.gguf"
+          request = urllib.request.Request(url, headers={"User-Agent": "gguf-chunker-ci/0.1"})
+          with urllib.request.urlopen(request, timeout=120) as source, open("test-model.gguf", "wb") as target:
+              while chunk := source.read(1024 * 1024):
+                  target.write(chunk)
+                  if target.tell() > 100_000_000:
+                      raise RuntimeError("model exceeds 100 MB test limit")
+          with open("test-model.gguf", "rb") as model:
+              assert model.read(4) == b"GGUF"
+          PYMODEL
       - run: cargo test
+        env:
+          GGUF_TEST_MODEL: test-model.gguf
+      - name: CLI smoke test
+        shell: bash
+        run: cargo run -- chat test-model.gguf --prompt "Once upon a time" > generated.txt
+      - name: Check CLI output
+        shell: bash
+        run: test -s generated.txt
+      - name: API smoke test (JSON and SSE)
+        shell: bash
+        run: python3 scripts/test_server.py test-model.gguf 18080
