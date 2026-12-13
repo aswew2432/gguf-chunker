@@ -1,0 +1,112 @@
+#include "llama.h"
+#include <cstdint>
+#include <cstring>
+#include <memory>
+#include <string>
+#include <vector>
+
+// C ABI: returns 0 on success; 1 for invalid input; 2 for model/context failure;
+// 3 for tokenization or generation failure. Output and error buffers are caller-owned.
+namespace {
+using Model = std::unique_ptr<llama_model, decltype(&llama_model_free)>;
+using Context = std::unique_ptr<llama_context, decltype(&llama_free)>;
+using Batch = std::unique_ptr<llama_batch_ext, decltype(&llama_batch_ext_free)>;
+using Sampler = std::unique_ptr<llama_sampler, decltype(&llama_sampler_free)>;
+void set_error(char * error, size_t capacity, const char * message) {
+    if (!error || !capacity) return;
+    const size_t n = std::strlen(message);
+    const size_t count = n < capacity - 1 ? n : capacity - 1;
+    std::memcpy(error, message, count);
+    error[count] = '\0';
+}
+bool set_batch(llama_batch_ext * batch, const llama_token * tokens, int count, int position) {
+    llama_batch_ext_clear(batch);
+    for (int i = 0; i < count; ++i) {
+        const int idx = llama_batch_ext_add_token(batch, 0, tokens[i]);
+        const llama_pos pos = position + i;
+        if (idx < 0 || !llama_batch_ext_set_pos(batch, idx, &pos)) return false;
+    }
+    return count > 0 && llama_batch_ext_set_output_logits(batch, count - 1, true);
+}
+}
+extern "C" int gguf_generate(const char * path, const char * prompt, uint32_t max_tokens,
+                              uint32_t seed, char * output, size_t capacity,
+                              char * error, size_t error_capacity) {
+    if (!path || !prompt || !output || capacity == 0 || max_tokens == 0) {
+        set_error(error, error_capacity, "invalid generation arguments");
+        return 1;
+    }
+    output[0] = '\0';
+    try {
+        llama_backend_init();
+        auto model_params = llama_model_default_params();
+        model_params.n_gpu_layers = 0;
+        model_params.load_mode = LLAMA_LOAD_MODE_MMAP;
+        Model model(llama_model_load_from_file(path, model_params), llama_model_free);
+        if (!model) { set_error(error, error_capacity, "could not load GGUF model"); return 2; }
+        if (llama_model_has_encoder(model.get())) {
+            set_error(error, error_capacity, "encoder-decoder models are not supported"); return 2;
+        }
+        const auto * vocab = llama_model_get_vocab(model.get());
+        const size_t prompt_len = std::strlen(prompt);
+        if (prompt_len > static_cast<size_t>(INT32_MAX)) {
+            set_error(error, error_capacity, "prompt is too long"); return 1;
+        }
+        const int count = llama_tokenize(vocab, prompt, static_cast<int>(prompt_len), nullptr, 0, true, false);
+        if (count == INT32_MIN || count >= 0) {
+            set_error(error, error_capacity, "could not tokenize prompt"); return 3;
+        }
+        std::vector<llama_token> tokens(static_cast<size_t>(-static_cast<int64_t>(count)));
+        if (llama_tokenize(vocab, prompt, static_cast<int>(prompt_len), tokens.data(),
+                           static_cast<int>(tokens.size()), true, false) != static_cast<int>(tokens.size())) {
+            set_error(error, error_capacity, "tokenization failed"); return 3;
+        }
+        const uint64_t needed = static_cast<uint64_t>(tokens.size()) + max_tokens;
+        if (tokens.empty() || needed > 32768 || tokens.size() > 32768) {
+            set_error(error, error_capacity, "context limit exceeded (32768 tokens)"); return 1;
+        }
+        auto ctx_params = llama_context_default_params();
+        ctx_params.n_ctx = static_cast<uint32_t>(needed);
+        ctx_params.n_batch = static_cast<uint32_t>(tokens.size());
+        Context ctx(llama_init_from_model(model.get(), ctx_params), llama_free);
+        if (!ctx) { set_error(error, error_capacity, "could not create inference context"); return 2; }
+        Batch batch(llama_batch_ext_init(ctx.get()), llama_batch_ext_free);
+        Sampler sampler(llama_sampler_init_dist(seed), llama_sampler_free);
+        if (!batch || !sampler || !set_batch(batch.get(), tokens.data(), static_cast<int>(tokens.size()), 0)) {
+            set_error(error, error_capacity, "could not initialize inference batch"); return 3;
+        }
+        size_t written = 0;
+        int position = 0;
+        int batch_size = static_cast<int>(tokens.size());
+        for (uint32_t i = 0; i < max_tokens; ++i) {
+            if (llama_process(ctx.get(), LLAMA_PROCESS_TYPE_DECODE, batch.get()) != 0) {
+                set_error(error, error_capacity, "model evaluation failed"); return 3;
+            }
+            position += batch_size;
+            const llama_token token = llama_sampler_sample(sampler.get(), ctx.get(), -1);
+            if (llama_vocab_is_eog(vocab, token)) break;
+            // A piece can exceed 256 bytes; grow on the API's negative required size.
+            std::vector<char> piece(256);
+            int length = llama_token_to_piece(vocab, token, piece.data(), static_cast<int>(piece.size()), 0, true);
+            if (length < 0 && length != INT32_MIN) {
+                piece.resize(static_cast<size_t>(-static_cast<int64_t>(length)));
+                length = llama_token_to_piece(vocab, token, piece.data(), static_cast<int>(piece.size()), 0, true);
+            }
+            if (length < 0 || static_cast<size_t>(length) >= capacity - written) {
+                set_error(error, error_capacity, "output buffer too small or detokenization failed"); return 3;
+            }
+            std::memcpy(output + written, piece.data(), static_cast<size_t>(length));
+            written += static_cast<size_t>(length);
+            output[written] = '\0';
+            if (!set_batch(batch.get(), &token, 1, position)) {
+                set_error(error, error_capacity, "could not prepare next token"); return 3;
+            }
+            batch_size = 1;
+        }
+        return 0;
+    } catch (const std::exception & e) {
+        set_error(error, error_capacity, e.what()); return 3;
+    } catch (...) {
+        set_error(error, error_capacity, "unknown native error"); return 3;
+    }
+}

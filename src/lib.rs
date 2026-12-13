@@ -8,6 +8,7 @@ use std::{
 };
 
 pub mod split;
+pub mod inference;
 
 const MAX_STRING: u64 = 16 * 1024 * 1024;
 const MAX_ITEMS: u64 = 1_000_000;

@@ -1,4 +1,4 @@
-use gguf_chunker::{split, Gguf};
+use gguf_chunker::{inference, split, Gguf};
 use std::{env, path::Path, process};
 
 fn size(text: &str) -> Result<u64, String> {
@@ -21,6 +21,11 @@ fn size(text: &str) -> Result<u64, String> {
 }
 fn run(args: &[String]) -> Result<(), String> {
     match args {
+        [_, command, model, flag, prompt] if command == "chat" && flag == "--prompt" => {
+            let text = inference::generate(Path::new(model), prompt, 32, 42)?;
+            println!("{text}");
+            Ok(())
+        }
         [_, command, path] if command == "inspect" => {
             let model = Gguf::open(path).map_err(|e| e.to_string())?;
             println!("GGUF v{} | {} tensors | {} metadata entries | alignment {} | data at {} | file size {}", model.version, model.tensors.len(), model.metadata.len(), model.alignment, model.data_offset, model.file_size);
@@ -39,7 +44,7 @@ fn run(args: &[String]) -> Result<(), String> {
         [_, command, dir, flag, output] if command == "merge" && flag == "--out" => {
             split::merge(Path::new(dir), Path::new(output)).map_err(|e| e.to_string())
         }
-        _ => Err("usage: gguf-chunker inspect <model.gguf> | split <model.gguf> --out <dir> [--max-chunk 512MB] | merge <dir> --out <rebuilt.gguf>".to_owned()),
+        _ => Err("usage: gguf-chunker chat <model.gguf> --prompt <text> | inspect <model.gguf> | split <model.gguf> --out <dir> [--max-chunk 512MB] | merge <dir> --out <rebuilt.gguf>".to_owned()),
     }
 }
 fn main() {

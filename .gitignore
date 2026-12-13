@@ -1,2 +1,5 @@
 /target/
 *.chunks/
+/test-model.gguf
+/generated.txt
+/ci-diagnostics.txt
