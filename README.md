@@ -1,6 +1,6 @@
 # GGUF-Chunker (early stage)
 
-**Written, not verified:** the repository contains a GGUF v3 parser and a byte-preserving split/merge implementation. It is **not** a working chat app or lazy inference backend. The CI workflow runs formatting, Clippy, and tests on Linux and Windows; check the Actions tab for its results. This environment has no Rust toolchain and its system package mirrors are inaccessible, so these checks could not be run here.
+The repository contains a GGUF v3 parser and a byte-preserving split/merge implementation. It is **not** a working chat app or lazy inference backend. The CI workflow runs formatting, Clippy, and tests on Linux and Windows. These checks passed on the current branch in GitHub Actions; this environment still has no Rust toolchain for local verification.
 
 ## Build and use
 
@@ -34,6 +34,6 @@ A dense transformer needs **every layer for every token**: chunked inference wou
 - GGUF v3 little-endian only; big-endian files are explicitly rejected. Tensor starts are checked, but full tensor extents are not validated against GGML type sizes.
 - Split/merge preserves bytes but does **not** provide an inference tensor provider, active ranking, profile command, RAM budgeting or prefetching.
 - No normal or chunked chat, OpenAI API, GUI, SQLite, model download, AppImage, Windows installer, benchmark, or release build yet. Stages 3–9 have not been started.
-- Stage 2 cannot be considered passed until CI compiles it and its tests pass. Do not publish a release from this tree.
+- Stage 1 and Stage 2 passed CI on Linux and Windows; stages 3–9 remain unimplemented. Do not publish a desktop-app release from this tree.
 
 MIT licensed; see [LICENSE](LICENSE). Dependencies: serde, serde_json, sha2 (check their transitive licenses before packaging).
