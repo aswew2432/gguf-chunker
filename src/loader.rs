@@ -158,7 +158,9 @@ impl ChunkCache {
             return Ok(lease);
         }
         inner.stats.misses += 1;
-        if demand { inner.stats.demand_miss_log.push(id); }
+        if demand {
+            inner.stats.demand_miss_log.push(id);
+        }
         // Do not evict anything if the file is missing or corrupt.
         let start = Instant::now();
         let file = File::open(self.dir.join(&chunk.file_name))?;
@@ -323,7 +325,14 @@ mod tests {
         let prefetch = Prefetcher::new(Arc::clone(&cache)).unwrap();
         prefetch.after_layer(0).unwrap();
         prefetch.flush().unwrap();
-        assert_eq!(prefetch.attempts().iter().map(|(id, _)| *id).collect::<Vec<_>>(), [1, 2]);
+        assert_eq!(
+            prefetch
+                .attempts()
+                .iter()
+                .map(|(id, _)| *id)
+                .collect::<Vec<_>>(),
+            [1, 2]
+        );
         assert!(prefetch.attempts().iter().all(|(_, result)| result.is_ok()));
         assert_eq!(cache.stats().loaded_chunks, [0, 2]);
         drop(current);
