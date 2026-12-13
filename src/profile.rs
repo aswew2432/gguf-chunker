@@ -5,7 +5,11 @@ use crate::{
     split::Manifest,
 };
 use sha2::{Digest, Sha256};
-use std::{fs::{self, File}, io::Read, path::Path};
+use std::{
+    fs::{self, File},
+    io::Read,
+    path::Path,
+};
 
 fn unsupported(manifest: &Manifest) -> bool {
     manifest.chunks.iter().any(|chunk| {
@@ -68,7 +72,9 @@ pub fn run(dir: &Path, model: &Path, prompts: &Path, max_tokens: u32) -> Result<
     let mut buffer = [0u8; 64 * 1024];
     loop {
         let count = file.read(&mut buffer).map_err(|e| e.to_string())?;
-        if count == 0 { break; }
+        if count == 0 {
+            break;
+        }
         hash.update(&buffer[..count]);
     }
     if format!("{:x}", hash.finalize()) != manifest.original_sha256 {
