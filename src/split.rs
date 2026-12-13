@@ -19,6 +19,8 @@ pub struct Chunk {
     pub role: String,
     pub sha256: String,
     pub priority_score: i64,
+    #[serde(default)]
+    pub pinned: bool,
     /// Absolute original-file byte offset.
     pub original_offset: u64,
 }
@@ -131,6 +133,7 @@ fn emit(
         role: role.split(':').next().unwrap_or(role).to_owned(),
         sha256: format!("{:x}", hash.finalize()),
         priority_score: *priority,
+        pinned: false,
         original_offset: start,
     });
     Ok(())

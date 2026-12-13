@@ -8,6 +8,7 @@ use std::{
 };
 
 pub mod inference;
+pub mod ranking;
 pub mod server;
 pub mod split;
 

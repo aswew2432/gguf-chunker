@@ -1,4 +1,4 @@
-use gguf_chunker::{inference, server, split, Gguf};
+use gguf_chunker::{inference, ranking, server, split, Gguf};
 use std::{
     env,
     io::{self, Write},
@@ -102,8 +102,33 @@ fn chat(model: &Path, args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn rank(dir: &Path, args: &[String]) -> Result<(), String> {
+    let mut manifest = ranking::load(dir).map_err(|e| e.to_string())?;
+    match args {
+        [] => {},
+        [flag, id] if flag == "--pin" || flag == "--unpin" => {
+            let id: usize = id.parse().map_err(|_| "invalid chunk id")?;
+            ranking::pin(&mut manifest, id, flag == "--pin").map_err(|e| e.to_string())?;
+            ranking::save(dir, &manifest).map_err(|e| e.to_string())?;
+        }
+        [flag, id, target, before] if flag == "--move" && target == "--before" => {
+            let id: usize = id.parse().map_err(|_| "invalid chunk id")?;
+            let before: usize = before.parse().map_err(|_| "invalid target id")?;
+            ranking::move_before(&mut manifest, id, before).map_err(|e| e.to_string())?;
+            ranking::save(dir, &manifest).map_err(|e| e.to_string())?;
+        }
+        _ => return Err("usage: rank <chunks-dir> [--pin ID | --unpin ID | --move ID --before ID]".into()),
+    }
+    for chunk in ranking::ordered(&manifest) {
+        println!("{} priority={} role={} layer={:?} pinned={} size={}", chunk.id,
+            chunk.priority_score, chunk.role, chunk.layer_index, chunk.pinned, chunk.byte_size);
+    }
+    Ok(())
+}
+
 fn run(args: &[String]) -> Result<(), String> {
     match args {
+        [_, command, dir, rest @ ..] if command == "rank" => rank(Path::new(dir), rest),
         [_, command, model, rest @ ..] if command == "chat" => chat(Path::new(model), rest),
         [_, command, model, flag, port] if command == "serve" && flag == "--port" => {
             let port: u16 = port.parse().map_err(|_| "invalid port")?;
@@ -132,7 +157,7 @@ fn run(args: &[String]) -> Result<(), String> {
         [_, command, dir, flag, output] if command == "merge" && flag == "--out" => {
             split::merge(Path::new(dir), Path::new(output)).map_err(|e| e.to_string())
         }
-        _ => Err("usage: gguf-chunker serve <model.gguf> [--port 8080] | chat <model.gguf> --prompt <text> [--max-tokens N] [--seed N] [--threads N] [--context-size N] [--mlock] [--stop TEXT] | inspect <model.gguf> | split <model.gguf> --out <dir> [--max-chunk 512MB] | merge <dir> --out <rebuilt.gguf>".to_owned()),
+        _ => Err("usage: gguf-chunker rank <chunks-dir> [--pin ID | --unpin ID | --move ID --before ID] | serve <model.gguf> [--port 8080] | chat <model.gguf> --prompt <text> [--max-tokens N] [--seed N] [--threads N] [--context-size N] [--mlock] [--stop TEXT] | inspect <model.gguf> | split <model.gguf> --out <dir> [--max-chunk 512MB] | merge <dir> --out <rebuilt.gguf>".to_owned()),
     }
 }
 fn main() {

@@ -5,3 +5,4 @@
 /ci-diagnostics.txt
 /ci-tests-*.txt
 /ci-diagnostics-*.txt
+__pycache__/
