@@ -98,6 +98,7 @@ mod tests {
             priority_score: priority,
             original_offset: id as u64,
             pinned: false,
+            profile_hits: 0,
         };
         Manifest {
             format_version: 1,
