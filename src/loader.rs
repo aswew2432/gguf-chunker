@@ -238,16 +238,19 @@ mod tests {
     use crate::split::Chunk;
     use std::{
         fs,
+        sync::atomic::{AtomicUsize, Ordering},
         time::{SystemTime, UNIX_EPOCH},
     };
+    static NEXT_FIXTURE: AtomicUsize = AtomicUsize::new(0);
     fn fixture(pin: Option<usize>) -> (PathBuf, Vec<Vec<u8>>) {
         let dir = std::env::temp_dir().join(format!(
-            "gguf-cache-{}-{}",
+            "gguf-cache-{}-{}-{}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
-                .as_nanos()
+                .as_nanos(),
+            NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir(&dir).unwrap();
         let data = vec![b"aaaa".to_vec(), b"bbbb".to_vec(), b"cccc".to_vec()];
