@@ -36,10 +36,11 @@ jobs:
         run: |
           if ! cargo clippy -- -D warnings > ci-diagnostics.txt 2>&1; then
             cat ci-diagnostics.txt
-            if [[ "${{ runner.os }}" == "Linux" && "${{ github.ref }}" == "refs/heads/arena/7f487b17-gguf-chunker" ]]; then
+            if [[ "${{ github.ref }}" == "refs/heads/arena/7f487b17-gguf-chunker" ]]; then
               git config user.name "github-actions[bot]"
               git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-              git add -f ci-diagnostics.txt
+              mv ci-diagnostics.txt ci-diagnostics-${{ runner.os }}.txt
+              git add -f ci-diagnostics-${{ runner.os }}.txt
               git commit -m "Record build diagnostics [skip ci]"
               git push origin HEAD:arena/7f487b17-gguf-chunker
             fi
