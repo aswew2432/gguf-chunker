@@ -174,8 +174,10 @@ fn profile(dir: &Path, args: &[String]) -> Result<(), String> {
     };
     let manifest = profile::run(dir, Path::new(model), Path::new(prompts), max_tokens)?;
     for chunk in ranking::ordered(&manifest) {
-        println!("{} role={} layer={:?} generated_passes={} priority={}",
-            chunk.id, chunk.role, chunk.layer_index, chunk.profile_hits, chunk.priority_score);
+        println!(
+            "{} role={} layer={:?} generated_passes={} priority={}",
+            chunk.id, chunk.role, chunk.layer_index, chunk.profile_hits, chunk.priority_score
+        );
     }
     Ok(())
 }
