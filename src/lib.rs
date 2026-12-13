@@ -9,6 +9,7 @@ use std::{
 
 pub mod inference;
 pub mod ranking;
+pub mod loader;
 pub mod server;
 pub mod split;
 

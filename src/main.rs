@@ -1,4 +1,4 @@
-use gguf_chunker::{inference, ranking, server, split, Gguf};
+use gguf_chunker::{inference, loader, ranking, server, split, Gguf};
 use std::{
     env,
     io::{self, Write},
@@ -137,8 +137,24 @@ fn rank(dir: &Path, args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn cache(dir: &Path, args: &[String]) -> Result<(), String> {
+    let (budget, id) = match args {
+        [flag, amount] if flag == "--ram-budget" => (size(amount)?, None),
+        [flag, amount, get, id] if flag == "--ram-budget" && get == "--get" =>
+            (size(amount)?, Some(id.parse::<usize>().map_err(|_| "invalid chunk id")?)),
+        _ => return Err("usage: cache <chunks-dir> --ram-budget 8GB [--get ID]".into()),
+    };
+    let cache = loader::ChunkCache::open(dir, budget).map_err(|e| e.to_string())?;
+    if let Some(id) = id { let lease = cache.get(id).map_err(|e| e.to_string())?; println!("chunk {id}: {} bytes", lease.bytes().len()); }
+    let stats = cache.stats();
+    println!("loaded={:?} mapped_bytes={} hits={} misses={} evictions={} load_times={:?}",
+        stats.loaded_chunks, stats.mapped_bytes, stats.hits, stats.misses, stats.evictions, stats.load_times);
+    Ok(())
+}
+
 fn run(args: &[String]) -> Result<(), String> {
     match args {
+        [_, command, dir, rest @ ..] if command == "cache" => cache(Path::new(dir), rest),
         [_, command, dir, rest @ ..] if command == "rank" => rank(Path::new(dir), rest),
         [_, command, model, rest @ ..] if command == "chat" => chat(Path::new(model), rest),
         [_, command, model, flag, port] if command == "serve" && flag == "--port" => {
@@ -168,7 +184,7 @@ fn run(args: &[String]) -> Result<(), String> {
         [_, command, dir, flag, output] if command == "merge" && flag == "--out" => {
             split::merge(Path::new(dir), Path::new(output)).map_err(|e| e.to_string())
         }
-        _ => Err("usage: gguf-chunker rank <chunks-dir> [--pin ID | --unpin ID | --move ID --before ID] | serve <model.gguf> [--port 8080] | chat <model.gguf> --prompt <text> [--max-tokens N] [--seed N] [--threads N] [--context-size N] [--mlock] [--stop TEXT] | inspect <model.gguf> | split <model.gguf> --out <dir> [--max-chunk 512MB] | merge <dir> --out <rebuilt.gguf>".to_owned()),
+        _ => Err("usage: gguf-chunker cache <chunks-dir> --ram-budget 8GB [--get ID] | rank <chunks-dir> [--pin ID | --unpin ID | --move ID --before ID] | serve <model.gguf> [--port 8080] | chat <model.gguf> --prompt <text> [--max-tokens N] [--seed N] [--threads N] [--context-size N] [--mlock] [--stop TEXT] | inspect <model.gguf> | split <model.gguf> --out <dir> [--max-chunk 512MB] | merge <dir> --out <rebuilt.gguf>".to_owned()),
     }
 }
 fn main() {
