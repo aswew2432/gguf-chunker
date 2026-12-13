@@ -60,6 +60,9 @@ fn main() {
     ] {
         println!("cargo:rustc-link-lib=static={name}");
     }
+    if cfg!(windows) {
+        println!("cargo:rustc-link-lib=advapi32");
+    }
     if cfg!(target_os = "linux") {
         println!("cargo:rustc-link-lib=stdc++");
         println!("cargo:rustc-link-lib=m");

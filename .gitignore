@@ -3,3 +3,5 @@
 /test-model.gguf
 /generated.txt
 /ci-diagnostics.txt
+/ci-tests-*.txt
+/ci-diagnostics-*.txt
