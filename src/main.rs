@@ -12,8 +12,12 @@ fn size(text: &str) -> Result<u64, String> {
     } else {
         (upper.as_str(), 1)
     };
-    digits.parse::<u64>().map_err(|e| e.to_string())?
-        .checked_mul(multiplier).filter(|n| *n > 0).ok_or_else(|| "invalid chunk size".to_owned())
+    digits
+        .parse::<u64>()
+        .map_err(|e| e.to_string())?
+        .checked_mul(multiplier)
+        .filter(|n| *n > 0)
+        .ok_or_else(|| "invalid chunk size".to_owned())
 }
 fn run(args: &[String]) -> Result<(), String> {
     match args {
@@ -40,5 +44,8 @@ fn run(args: &[String]) -> Result<(), String> {
 }
 fn main() {
     let args: Vec<String> = env::args().collect();
-    if let Err(error) = run(&args) { eprintln!("{error}"); process::exit(1); }
+    if let Err(error) = run(&args) {
+        eprintln!("{error}");
+        process::exit(1);
+    }
 }
