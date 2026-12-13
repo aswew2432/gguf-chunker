@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 use std::{
     convert::Infallible,
     path::PathBuf,
-    sync::{atomic::AtomicBool, Arc},
+    sync::atomic::AtomicBool,
     time::{SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::mpsc;
