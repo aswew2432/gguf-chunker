@@ -10,7 +10,8 @@ Install stable Rust on Linux or Windows, then:
 cargo fmt --check
 cargo clippy -- -D warnings
 cargo test
-cargo run -- chat /path/to/model.gguf --prompt "Hello"
+cargo run -- chat /path/to/model.gguf --prompt "Hello" --max-tokens 32
+cargo run -- serve /path/to/model.gguf --port 8080
 cargo run -- inspect /path/to/model.gguf
 cargo run -- split /path/to/model.gguf --out /path/to/model.chunks --max-chunk 512MB
 cargo run -- merge /path/to/model.chunks --out /path/to/rebuilt.gguf
@@ -25,7 +26,7 @@ Chunks are grouped by **adjacent** logical tensor roles; files can contain multi
 ```text
 GGUF -> bounded v3 parser -> ordered logical byte spans -> SHA-256 chunks + manifest
                                                         -> verified byte-exact merge
-          pinned llama.cpp (CPU mmap) -> normal chat CLI
+          pinned llama.cpp (CPU mmap) -> normal chat CLI + loopback HTTP server
           future: budgeted tensor provider -> Tauri chat UI
 ```
 
@@ -35,11 +36,22 @@ A dense transformer needs **every layer for every token**: chunked inference wou
 
 - GGUF v3 little-endian only; big-endian files are explicitly rejected. Tensor starts are checked, but full tensor extents are not validated against GGML type sizes.
 - Split/merge preserves bytes but does **not** provide an inference tensor provider, active ranking, profile command, RAM budgeting or prefetching.
-- Step 3b supports normal CPU-only generation with streaming bytes, Ctrl+C cancellation, `--stop`, `--seed`, `--max-tokens`, `--threads`, `--context-size`, and `--mlock` (the defaults are seed 42 and 32 tokens). Prompts are plain text, not a chat template. No server, chunked chat, GUI, SQLite, model download, bundles, benchmarks, or releases yet.
-- Stage 1, Stage 2, and Steps 3a and 3b passed CI on Linux and Windows; Step 3c and stages 4–9 remain unimplemented. Do not publish a desktop-app release from this tree.
+- Step 3b supports normal CPU-only generation with streaming bytes, Ctrl+C cancellation, `--stop`, `--seed`, `--max-tokens`, `--threads`, `--context-size`, and `--mlock` (the defaults are seed 42 and 32 tokens). Prompts are plain text, not a chat template. No chunked chat, GUI, SQLite, model download, bundles, benchmarks, or releases yet.
+- Stage 1, Stage 2, and Steps 3a–3c passed CI on Linux and Windows; stages 4–9 remain unimplemented. Do not publish a desktop-app release from this tree.
 
 MIT licensed; see [LICENSE](LICENSE). Dependencies: serde, serde_json, sha2 (check their transitive licenses before packaging).
 
 Step 3a builds the MIT-licensed llama.cpp submodule at tag `b13171` (commit `88405c1afe4557e6e90e078650d94d61a3a568aa`) using CMake. Clone with `git submodule update --init --recursive` and install a C++17 compiler and CMake 3.20+. We use a small C++ `extern "C"` bridge rather than bindgen to avoid exposing llama.cpp’s changing C structs and generated-header dependencies to Rust; the bridge catches C++ exceptions and owns llama.cpp objects. CI downloads the upstream TinyStories 15M Q4 model (<100 MB) to test deterministic generation. The CLI does not download models and works offline after building.
 
-Streaming emits raw token bytes (a Unicode code point may span tokens). Cancellation is checked between decoding steps, not during a long model load or in-flight decode. `--stop` hides its matched bytes from CLI output. Context size must fit prompt plus max tokens. GPU loading, chat templating and server routes are still unsupported.
+Streaming emits raw token bytes (a Unicode code point may span tokens). Cancellation is checked between decoding steps, not during a long model load or in-flight decode. `--stop` hides its matched bytes from CLI output. Context size must fit prompt plus max tokens. GPU loading and model-specific chat templating are still unsupported.
+
+## Local HTTP API (Step 3c)
+
+`gguf-chunker serve model.gguf --port 8080` binds only to `127.0.0.1` (no authentication; do not proxy it to a public interface). `GET /v1/models` lists the one model. `POST /v1/chat/completions` accepts `model` (the GGUF filename), `messages` with text `system`, `user`, or `assistant` roles, optional `max_tokens`, `seed`, and `stream`. For example:
+
+```sh
+curl http://127.0.0.1:8080/v1/chat/completions -H 'Content-Type: application/json' \
+  -d '{"model":"model.gguf","messages":[{"role":"user","content":"Hello"}],"max_tokens":16}'
+```
+
+With `"stream":true`, responses use SSE `chat.completion.chunk` events and `data: [DONE]`. The API intentionally rejects unsupported request fields rather than pretending to apply them. Messages are concatenated with plain role labels, **not** a model-specific chat template; output quality varies. Each request reloads the model and creates a context; simultaneous requests can increase RAM consumption. The API is only a subset of OpenAI's API (no `/v1/completions`, tool calls, multimodal input, logprobs, usage counts, or authentication). CI exercises both JSON and SSE with the tiny model. No telemetry.
