@@ -1,0 +1,51 @@
+[1m[92m    Updating[0m crates.io index
+[1m[92m     Locking[0m 71 packages to highest compatible versions
+[1m[92m      Adding[0m generic-array v0.14.7 [1m[33m(available: v0.14.9)[0m
+[1m[92m      Adding[0m matchit v0.8.4 [1m[33m(available: v0.8.6)[0m
+[1m[92m      Adding[0m sha2 v0.10.9 [1m[33m(available: v0.11.3)[0m
+[1m[92m      Adding[0m windows-sys v0.61.2 [1m[33m(available: v0.101.0)[0m
+[1m[92m   Compiling[0m proc-macro2 v1.0.107
+[1m[92m   Compiling[0m unicode-ident v1.0.27
+[1m[92m    Checking[0m pin-project-lite v0.2.19
+[1m[92m    Checking[0m futures-core v0.3.34
+[1m[92m   Compiling[0m generic-array v0.14.7
+[1m[92m    Checking[0m signal-hook-registry v1.4.9
+[1m[92m    Checking[0m tracing v0.1.44
+[1m[92m    Checking[0m percent-encoding v2.3.2
+[1m[92m    Checking[0m cfg-if v1.0.5
+[1m[92m    Checking[0m atomic-waker v1.1.2
+[1m[92m    Checking[0m futures-task v0.3.34
+[1m[92m    Checking[0m form_urlencoded v1.2.3
+[1m[92m    Checking[0m futures-util v0.3.34
+[1m[92m    Checking[0m http-body-util v0.1.5
+[1m[92m    Checking[0m nix v0.32.0
+[1m[92m    Checking[0m block-buffer v0.10.4
+[1m[92m   Compiling[0m quote v1.0.47
+[1m[92m    Checking[0m crypto-common v0.1.7
+[1m[92m    Checking[0m digest v0.10.7
+[1m[92m   Compiling[0m syn v3.0.10
+[1m[92m    Checking[0m axum-core v0.5.6
+[1m[92m   Compiling[0m gguf-chunker v0.1.0 (/home/runner/work/gguf-chunker/gguf-chunker)
+[1m[92m    Checking[0m sha2 v0.10.9
+[1m[92m    Checking[0m ctrlc v3.5.4
+[1m[92m   Compiling[0m tokio-macros v2.7.2
+[1m[92m   Compiling[0m serde_derive v1.0.230
+[1m[92m    Checking[0m tokio v1.54.2
+[1m[92m    Checking[0m serde v1.0.230
+[1m[92m    Checking[0m serde_urlencoded v0.7.1
+[1m[92m    Checking[0m hyper v1.13.1
+[1m[92m    Checking[0m tower v0.5.3
+[1m[92m    Checking[0m tokio-stream v0.1.19
+[1m[92m    Checking[0m hyper-util v0.1.22
+[1m[92m    Checking[0m axum v0.8.9
+[1m[91merror[0m[1m: very complex type used. Consider factoring parts into `type` definitions[0m
+  [1m[94m--> [0msrc/prefetch.rs:22:15
+   [1m[94m|[0m
+[1m[94m22[0m [1m[94m|[0m     attempts: Arc<Mutex<Vec<(usize, Result<(), String>)>>>,
+   [1m[94m|[0m               [1m[91m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+   [1m[94m|[0m
+   [1m[94m= [0m[1mhelp[0m: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#type_complexity
+   [1m[94m= [0m[1mnote[0m: `-D clippy::type-complexity` implied by `-D warnings`
+   [1m[94m= [0m[1mhelp[0m: to override `-D warnings` add `#[allow(clippy::type_complexity)]`
+
+[1m[91merror[0m: could not compile `gguf-chunker` (lib) due to 1 previous error
